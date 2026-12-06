@@ -173,7 +173,9 @@ type: custom:skywatch-card
 
 ## Card options
 
-Every option below is optional; these are the defaults.
+Everything can be set by point and click: edit the card and the settings screen shows the
+title, Follow Me and the map look on top, with the rest under **Advanced**. In YAML every
+option below is optional; these are the defaults.
 
 ```yaml
 type: custom:skywatch-card
@@ -205,18 +207,17 @@ on holiday, at work, at an airshow — instead of only around your house.
 
 1. Copy the v1.1.0 `skywatch.yaml` into your packages folder and restart Home Assistant.
    This adds a switch called **SkyWatch Follow Me**, which starts off.
-2. Edit the card → **Show code editor** and add one line with the person to follow:
-
-   ```yaml
-   type: custom:skywatch-card
-   follow_entity: person.your_name
-   ```
-
+2. Edit the card, open **Follow Me (optional, off by default)**, pick the person to
+   follow from the list and select **Save**. No code needed.
 3. A **HOME** button appears in the card's top bar. Tap it to switch to **ME**, and tap
    again to go back to **HOME**.
 
-The button only appears when both steps are done. Leave out `follow_entity` and there is
-no button at all.
+The button only appears when both steps are done. If you skip step 1, the card's settings
+screen tells you the new `skywatch.yaml` is still needed. Leave the person empty and there
+is no button at all.
+
+Prefer YAML? Step 2 is the same as adding `follow_entity: person.your_name` in
+**Show code editor**.
 
 **What you'll see:**
 

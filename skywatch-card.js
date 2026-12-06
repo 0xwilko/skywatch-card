@@ -378,8 +378,118 @@ class SkyWatchCard extends HTMLElement {
     this._tick();
   }
   getCardSize() { return 7; }
+  static getConfigElement() { return document.createElement('skywatch-card-editor'); }
   static getStubConfig() { return { entity: 'sensor.nearest_plane', route_entity: 'sensor.nearest_plane_route', filter_entity: 'input_select.nearest_plane_filter', refresh_entity: 'sensor.nearest_plane_raw', refresh_interval: 15 }; }
 }
+
+/* ---------- card editor (point-and-click options) ----------
+   Simple on top: title, Follow Me person, map look. Everything technical sits under Advanced.
+   Values left at their default are not written into the card's YAML. */
+const ED_DEF = { title: 'SKYWATCH', map_theme: 'auto', map_zoom: 8, refresh_interval: 15, entity: 'sensor.nearest_plane', route_entity: 'sensor.nearest_plane_route', filter_entity: 'input_select.nearest_plane_filter', refresh_entity: 'sensor.nearest_plane_raw' };
+const ED_OPT = ['follow_entity'];
+const ED_SCHEMA = [
+  { name: 'title', selector: { text: {} } },
+  { name: '', type: 'expandable', title: 'Follow Me (optional, off by default)', icon: 'mdi:crosshairs-gps', schema: [
+    { name: 'follow_entity', selector: { entity: { filter: { domain: ['person', 'device_tracker'] } } } },
+  ] },
+  { name: 'map_theme', selector: { select: { mode: 'dropdown', options: [{ value: 'auto', label: 'Automatic (light by day, dark at night)' }, { value: 'light', label: 'Always light' }, { value: 'dark', label: 'Always dark' }] } } },
+  { name: '', type: 'expandable', title: 'Advanced', icon: 'mdi:cog-outline', schema: [
+    { name: 'map_zoom', selector: { number: { min: 3, max: 14, step: 1, mode: 'box' } } },
+    { name: 'refresh_interval', selector: { number: { min: 5, max: 120, step: 1, mode: 'box', unit_of_measurement: 's' } } },
+    { name: 'entity', selector: { entity: { filter: { domain: 'sensor' } } } },
+    { name: 'route_entity', selector: { entity: { filter: { domain: 'sensor' } } } },
+    { name: 'filter_entity', selector: { entity: { filter: { domain: 'input_select' } } } },
+    { name: 'refresh_entity', selector: { entity: { filter: { domain: 'sensor' } } } },
+  ] },
+];
+const ED_LABEL = {
+  title: 'Title',
+  follow_entity: 'Person to follow',
+  map_theme: 'Map',
+  map_zoom: 'Map zoom',
+  refresh_interval: 'Countdown length',
+  entity: 'Nearest aircraft sensor',
+  route_entity: 'Route sensor',
+  filter_entity: 'Filter helper',
+  refresh_entity: 'Countdown sensor',
+};
+const ED_HELP = {
+  follow_entity: 'Leave empty and SkyWatch works exactly as before, around your home. Pick a person and a HOME / ME button appears on the card, so you can switch it to look for planes around their phone instead.',
+  refresh_interval: 'Match the scan time in skywatch.yaml (15 seconds as supplied).',
+  entity: 'Only change these if you renamed the SkyWatch sensors.',
+};
+const ED_README = 'https://github.com/0xwilko/skywatch-card#follow-me-optional--off-by-default';
+
+class SkyWatchCardEditor extends HTMLElement {
+  setConfig(config) {
+    this._config = Object.assign({}, config || {});
+    this._render();
+  }
+  set hass(hass) {
+    this._hass = hass;
+    this._render();
+  }
+  connectedCallback() { this._render(); }
+  async _loadForm() {
+    if (this._loading) return;
+    this._loading = true;
+    try {
+      const helpers = window.loadCardHelpers ? await window.loadCardHelpers() : null;
+      const card = helpers ? await helpers.createCardElement({ type: 'entities', entities: [] }) : null;
+      if (card && card.constructor && card.constructor.getConfigElement) await card.constructor.getConfigElement();
+    } catch (e) { /* ignore */ }
+    await Promise.race([customElements.whenDefined('ha-form'), new Promise((r) => setTimeout(r, 4000))]);
+    this._loaded = true;
+    this._render();
+  }
+  _data() {
+    return Object.assign({}, ED_DEF, this._config || {});
+  }
+  _render() {
+    if (!this._config || !this._hass || !this.isConnected) return;
+    if (!customElements.get('ha-form')) {
+      if (this._loaded) this.textContent = 'Options need a newer Home Assistant. Use Show code editor instead.';
+      else this._loadForm();
+      return;
+    }
+    if (!this._form) {
+      this.textContent = '';
+      const f = document.createElement('ha-form');
+      f.computeLabel = (s) => ED_LABEL[s.name] || s.name;
+      f.computeHelper = (s) => ED_HELP[s.name] || '';
+      f.addEventListener('value-changed', (ev) => this._changed(ev));
+      this.appendChild(f);
+      this._form = f;
+      const n = document.createElement('div');
+      n.className = 'skywatch-editor-note';
+      n.style.cssText = 'margin:12px 0 4px;padding:10px 12px;border-radius:8px;border:1px solid var(--warning-color,#ffb000);color:var(--primary-text-color);font-size:13px;line-height:1.45;display:none';
+      this.appendChild(n);
+      this._note = n;
+    }
+    this._form.hass = this._hass;
+    this._form.schema = ED_SCHEMA;
+    this._form.data = this._data();
+    // Follow Me picked, but the v1.1.0 skywatch.yaml is not loaded yet: say so plainly.
+    const needsYaml = !!this._config.follow_entity && !this._hass.states[FOLLOW_SWITCH];
+    this._note.style.display = needsYaml ? 'block' : 'none';
+    if (needsYaml) this._note.innerHTML = `Follow Me also needs the new <b>skywatch.yaml</b> (v1.1.0) in your packages folder. Until it is there the HOME / ME button stays hidden and nothing changes. <a href="${esc(ED_README)}" target="_blank" rel="noopener noreferrer">How to set it up</a>`;
+  }
+  _changed(ev) {
+    ev.stopPropagation();
+    const v = Object.assign({}, (ev.detail && ev.detail.value) || {});
+    const out = Object.assign({}, this._config || {});
+    Object.keys(v).forEach((k) => {
+      const val = v[k];
+      if (val === undefined || val === null || val === '' || (k in ED_DEF && val === ED_DEF[k])) delete out[k];
+      else out[k] = val;
+    });
+    ED_OPT.forEach((k) => { if (!(k in v) || v[k] === '' || v[k] == null) delete out[k]; });
+    this._config = out;
+    this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: out }, bubbles: true, composed: true }));
+    this._render();
+  }
+}
+if (!customElements.get('skywatch-card-editor')) customElements.define('skywatch-card-editor', SkyWatchCardEditor);
 if (!customElements.get('skywatch-card')) {
   customElements.define('skywatch-card', SkyWatchCard);
   console.info(
@@ -388,5 +498,5 @@ if (!customElements.get('skywatch-card')) {
     'color: #05070f; background: #7fe7ff; font-weight: 700;'
   );
   window.customCards = window.customCards || [];
-  window.customCards.push({ type: 'skywatch-card', name: 'SkyWatch Card', description: 'LED departure-board style nearest aircraft display' });
+  window.customCards.push({ type: 'skywatch-card', name: 'SkyWatch Card', description: 'LED departure-board style nearest aircraft display', documentationURL: 'https://github.com/0xwilko/skywatch-card' });
 }
