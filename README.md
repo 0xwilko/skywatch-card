@@ -17,6 +17,8 @@ A departure-board style Home Assistant card showing the nearest aircraft to your
   drawn as an airliner, light aircraft, helicopter or jet and rotated to its heading
 - Map and marker switch between light and dark at sunrise and sunset
 - **INFO** button for an information panel with a photograph of the actual aircraft, by registration
+- Optional **Follow Me** (new in v1.1.0, **off by default**): a HOME / ME button that
+  searches around your phone instead of your house. See [Follow Me](#follow-me-optional--off-by-default)
 
 No account, no API key, no subscription. Free community ADS-B data and your own
 Home Assistant home location.
@@ -183,9 +185,60 @@ refresh_interval: 15
 title: SKYWATCH
 map_zoom: 8
 map_theme: auto      # auto | light | dark
+# follow_entity: person.your_name   # optional - only needed for Follow Me (off by default)
 ```
 
 `map_theme: auto` follows `sun.sun`, so the map is light by day and dark at night.
+
+## Follow Me (optional — off by default)
+
+**Follow Me is off by default.** Version 1.1.0 only adds the option for people who want it.
+If you don't want it, you don't need to do anything: SkyWatch keeps searching around your
+Home Assistant home location exactly as it does now, the card looks the same, and nothing
+about your location changes. Nothing is switched on unless you set it up yourself and
+press the button.
+
+If you do want it, it lets SkyWatch show the nearest aircraft to wherever your phone is —
+on holiday, at work, at an airshow — instead of only around your house.
+
+**To set it up:**
+
+1. Copy the v1.1.0 `skywatch.yaml` into your packages folder and restart Home Assistant.
+   This adds a switch called **SkyWatch Follow Me**, which starts off.
+2. Edit the card → **Show code editor** and add one line with the person to follow:
+
+   ```yaml
+   type: custom:skywatch-card
+   follow_entity: person.your_name
+   ```
+
+3. A **HOME** button appears in the card's top bar. Tap it to switch to **ME**, and tap
+   again to go back to **HOME**.
+
+The button only appears when both steps are done. Leave out `follow_entity` and there is
+no button at all.
+
+**What you'll see:**
+
+- **HOME** — searching around your home location, as before.
+- **ME** (amber) — searching around the person's phone. The map shows them instead of
+  home, and the information panel says "mi from you".
+- **ME · NO GPS** — switched on, but the phone hasn't sent a position yet (for example the
+  Home Assistant Companion app has location turned off). SkyWatch keeps searching around
+  home until a position arrives.
+
+**Good to know:**
+
+- The position comes from the person's phone through the Home Assistant Companion app
+  (the same location `person.your_name` already shows in Home Assistant).
+- There is one switch for the whole Home Assistant. If you turn it on, anyone who uses
+  your dashboards sees SkyWatch following that person. Nobody outside your own Home
+  Assistant can see it.
+- Before the position is sent to adsb.fi it is rounded to 0.1 degrees — a square roughly
+  11 km (7 miles) across, a little less east to west in the UK. Your exact position never
+  leaves Home Assistant; it is only used there to work out which aircraft is nearest and
+  how far away it is.
+- Turning it back to **HOME** goes straight back to searching around your house.
 
 ## How the filters work
 
@@ -197,6 +250,8 @@ map_theme: auto      # auto | light | dark
 | HELI | Nearest helicopter within 250 nm |
 | MIL | Nearest military aircraft currently tracked, up to about 745 miles |
 
+With Follow Me set to **ME**, "home" in this table means the followed person's position.
+
 HELI and MIL search wider on purpose. Helicopters and military traffic are sparse, so a
 25 nm search usually finds nothing; the distance shown tells you how far away it is.
 The wide helicopter scan only runs while HELI is selected.
@@ -206,8 +261,8 @@ locally.
 
 ## Scan radius
 
-Set by the last number in the first URL in `skywatch.yaml` (`/dist/25`), in nautical
-miles. The API allows up to 250. Larger radii return thousands of aircraft, so leave the
+Set by `/dist/25` in the first URL block in `skywatch.yaml`, in nautical miles. It
+appears twice in that block (once for home, once for Follow Me) — change both. The API allows up to 250. Larger radii return thousands of aircraft, so leave the
 main scan small and let HELI and MIL do the wide searching.
 
 ## Roadmap
@@ -242,6 +297,11 @@ service returns nearby aircraft, and it is the only personal data involved. Call
 nearby aircraft go to adsbdb for route lookups, and registrations to Planespotters when
 you open the information panel. Nothing is sent anywhere else, and nothing is stored
 outside your own Home Assistant.
+
+**Follow Me is off by default** and changes none of this unless you turn it on. Only when
+it is set to **ME** does the followed person's position go to adsb.fi instead of your home,
+and it is rounded to 0.1 degrees (about 11 km / 7 miles) first. The exact position stays
+in your Home Assistant. See [Follow Me](#follow-me-optional--off-by-default).
 
 ## Data sources
 

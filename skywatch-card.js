@@ -1,4 +1,4 @@
-/* SkyWatch card — LED departure-board style. Reads sensor.nearest_plane + sensor.nearest_plane_route. MAP button (or tap the card) = toggle map. INFO button = aircraft details. Filter chips drive input_select.nearest_plane_filter */
+/* SkyWatch card — LED departure-board style. Reads sensor.nearest_plane + sensor.nearest_plane_route. MAP button (or tap the card) = toggle map. INFO button = aircraft details. Filter chips drive input_select.nearest_plane_filter. Optional HOME / ME button (only when follow_entity is set and skywatch.yaml v1.1.0+ is loaded) drives input_boolean.skywatch_follow_me */
 const AIRLINES = {
   BAW:['British Airways','#3d6bff'], SHT:['British Airways','#3d6bff'], CFE:['BA CityFlyer','#3d6bff'],
   EZY:['easyJet','#ff6a00'], EJU:['easyJet','#ff6a00'],
@@ -30,7 +30,11 @@ function airlineFor(cs) {
   return /^[A-Z]{3}[0-9]/.test(t) ? (AIRLINES[t.slice(0, 3)] || null) : null;
 }
 const FILTERS = [['All aircraft','LOCAL'],['Commercial','COMMERCIAL'],['Light aircraft','LIGHT'],['Helicopters','HELI'],['Military','MIL']];
-const CARD_VERSION = '1.0.5';
+const CARD_VERSION = '1.1.0';
+// Follow Me helpers, created by skywatch.yaml v1.1.0 and later. Off by default.
+const FOLLOW_SWITCH = 'input_boolean.skywatch_follow_me';
+const FOLLOW_WHO = 'input_text.skywatch_follow_entity';
+const FOLLOW_CENTRE = 'sensor.skywatch_search_centre';
 const ICON_MAP = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M9 4 3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5L9 4zm0 2.2 6 2.5v11.1l-6-2.5V6.2z" fill="currentColor"/></svg>';
 const ICON_INFO = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="11" y="10.5" width="2" height="7" rx="1" fill="currentColor"/><circle cx="12" cy="7.5" r="1.3" fill="currentColor"/></svg>';
 // Every value from the ADS-B feed, adsbdb, Planespotters, sensor attributes or config is
@@ -107,6 +111,9 @@ class SkyWatchCard extends HTMLElement {
         .topbar{position:relative;display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;height:14px;color:#7fe7ff;font-size:9px;font-weight:700;letter-spacing:2px;text-transform:uppercase}
         .clk{font-size:13px;font-weight:700;color:#7fe7ff;text-shadow:0 0 6px #7fe7ff,0 0 16px rgba(127,231,255,.45);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:8px}
         .topactions{display:flex;align-items:center;gap:8px}.count{color:#3cff8a;min-width:11ch}
+        .fmbtn{font:700 9px/1 'Courier New','Lucida Console',monospace;letter-spacing:2px;text-transform:uppercase;padding:2px 8px;border:1px solid #2a355c;border-radius:10px;background:transparent;color:#8f9bc4;cursor:pointer;white-space:nowrap}
+        .fmbtn.on{color:#05070f;background:#ffb000;border-color:#ffb000;box-shadow:0 0 8px rgba(255,176,0,.5)}
+        .fmbtn.wait{color:#ffb000;border-color:#ffb000}
         dialog{width:min(520px,calc(100vw - 28px));max-height:calc(100vh - 28px);padding:0;border:1px solid #26345f;border-radius:14px;background:#05070f;color:#fff;box-shadow:0 20px 70px #000;font-family:Arial,sans-serif}dialog::backdrop{background:rgba(0,0,0,.78);backdrop-filter:blur(3px)}
         .dhead{display:flex;justify-content:space-between;align-items:center;padding:16px 18px;border-bottom:1px solid #26345f}.dhead h2{margin:0;color:#7fe7ff;font-size:17px}.close{border:0;background:transparent;color:#fff;font-size:26px;cursor:pointer}
         .dcontent{padding:16px 18px;max-height:70vh;overflow:auto}.photo{min-height:170px;border:1px solid #26345f;border-radius:10px;background:#0b1024;display:flex;align-items:center;justify-content:center;overflow:hidden;color:#8f9bc4;text-align:center}.photo img{display:block;width:100%;max-height:280px;object-fit:cover}.credit{margin:6px 2px 14px;color:#8f9bc4;font-size:9px}.credit a{color:#7fe7ff}.guide{display:grid;grid-template-columns:120px 1fr;gap:7px 12px;font-size:11px;line-height:1.45}.guide b{color:#7fe7ff}.note{margin-top:14px;padding:10px;border:1px solid #26345f;border-radius:8px;color:#b4bde0;font-size:10px;line-height:1.45}
@@ -122,7 +129,7 @@ class SkyWatchCard extends HTMLElement {
         .mapbtn{background:#7fe7ff;box-shadow:0 0 12px rgba(127,231,255,.45)}
         .mapbtn[aria-expanded="true"]{background:#4cc9e8;box-shadow:inset 0 2px 6px rgba(0,0,0,.35),0 0 12px rgba(127,231,255,.45)}
         .infobtn{background:#ffd166;box-shadow:0 0 12px rgba(255,176,0,.4)}
-        .act:focus-visible,.chip:focus-visible{outline:2px solid #fff;outline-offset:2px}
+        .act:focus-visible,.chip:focus-visible,.fmbtn:focus-visible{outline:2px solid #fff;outline-offset:2px}
         .act .chev{font-size:11px;letter-spacing:0}
         .mapwrap{position:relative;display:none;margin:14px -20px -14px;border-top:1px solid #1b2340;cursor:default}
         .mapwrap.open{display:block}
@@ -139,6 +146,8 @@ class SkyWatchCard extends HTMLElement {
         if (info) { e.stopPropagation(); this._showInfo(); return; }
         const mapBtn = e.target.closest('.mapbtn');
         if (mapBtn) { e.stopPropagation(); this._setMap(!this._open); return; }
+        const fmBtn = e.target.closest('.fmbtn');
+        if (fmBtn) { e.stopPropagation(); this._toggleFollow(); return; }
         const chip = e.target.closest('.chip');
         if (!chip) return;
         e.stopPropagation();
@@ -153,6 +162,44 @@ class SkyWatchCard extends HTMLElement {
         this._setMap(!this._open);
       });
     }
+  }
+  // Follow Me is available only when the card has follow_entity set AND skywatch.yaml
+  // v1.1.0+ has created the switch. Otherwise the card behaves exactly as before.
+  _followReady(h) {
+    h = h || this._hass;
+    return !!(h && this._c && this._c.follow_entity && h.states[FOLLOW_SWITCH]);
+  }
+  // "me" only when the package reports it is really searching around the person.
+  _centre(h) {
+    h = h || this._hass;
+    const c = h && h.states[FOLLOW_CENTRE];
+    const fe = c && c.attributes && c.attributes.follow_entity ? String(c.attributes.follow_entity) : String(this._c.follow_entity || '');
+    return { me: !!(c && c.state === 'me' && fe), entity: fe };
+  }
+  async _toggleFollow() {
+    const h = this._hass;
+    if (!this._followReady(h)) return;
+    const turnOn = h.states[FOLLOW_SWITCH].state !== 'on';
+    try {
+      if (turnOn) {
+        const who = h.states[FOLLOW_WHO];
+        if (who && who.state !== String(this._c.follow_entity)) {
+          await h.callService('input_text', 'set_value', { entity_id: FOLLOW_WHO, value: String(this._c.follow_entity) });
+        }
+        await h.callService('input_boolean', 'turn_on', { entity_id: FOLLOW_SWITCH });
+      } else {
+        await h.callService('input_boolean', 'turn_off', { entity_id: FOLLOW_SWITCH });
+      }
+    } catch (_) {}
+  }
+  _mapConfig() {
+    const c = this._centre();
+    const centreEntity = c.me ? c.entity : 'zone.home';
+    this._mapCentreUsed = centreEntity;
+    return {
+      type: 'map', entities: [this._c.entity, centreEntity],
+      aspect_ratio: '16:9', default_zoom: this._c.map_zoom, auto_fit: true, fit_zones: true, hours_to_show: 0, theme_mode: this._mapTheme()
+    };
   }
   _setMap(open) {
     this._open = !!open;
@@ -187,7 +234,7 @@ class SkyWatchCard extends HTMLElement {
     const csShown = csInfo || reg || 'UNKNOWN';
     const alInfo = airlineFor(csInfo);
     const val = v => esc((v !== undefined && v !== null && v !== '' && v !== 'None') ? v : 'Not available');
-    this._dialogContent.innerHTML = `<div class="photo">${reg ? 'Finding photograph for ' + esc(reg) + '…' : 'No registration available for photograph search'}</div><div class="credit"></div><div class="guide"><b>Callsign</b><span>${esc(csShown)}</span><b>Aircraft type</b><span>${val(a.aircraft_type)}</span><b>Registration</b><span>${val(reg)}</span><b>Classification</b><span>${val(a.category)}</span><b>Altitude</b><span>${val(a.altitude_ft)} ft</span><b>Ground speed</b><span>${val(a.speed_kt)} kt</span><b>Heading</b><span>${val(a.heading)}°</span><b>Distance</b><span>${val(a.distance_mi)} mi from home</span><b>Route</b><span>${val(r && r.state)}</span><b>Airline</b><span>${val(alInfo ? alInfo[0] : ra.airline)}</span></div><div class="note"><b>EST. ARRIVAL</b> is calculated from the aircraft’s current position, ground speed and straight-line distance to the destination. It is not the airline’s official scheduled arrival time. Aircraft and route data can be delayed, missing or inaccurate.</div>`;
+    this._dialogContent.innerHTML = `<div class="photo">${reg ? 'Finding photograph for ' + esc(reg) + '…' : 'No registration available for photograph search'}</div><div class="credit"></div><div class="guide"><b>Callsign</b><span>${esc(csShown)}</span><b>Aircraft type</b><span>${val(a.aircraft_type)}</span><b>Registration</b><span>${val(reg)}</span><b>Classification</b><span>${val(a.category)}</span><b>Altitude</b><span>${val(a.altitude_ft)} ft</span><b>Ground speed</b><span>${val(a.speed_kt)} kt</span><b>Heading</b><span>${val(a.heading)}°</span><b>Distance</b><span>${val(a.distance_mi)} mi from ${a.measured_from === 'me' ? 'you' : 'home'}</span><b>Route</b><span>${val(r && r.state)}</span><b>Airline</b><span>${val(alInfo ? alInfo[0] : ra.airline)}</span></div><div class="note"><b>EST. ARRIVAL</b> is calculated from the aircraft’s current position, ground speed and straight-line distance to the destination. It is not the airline’s official scheduled arrival time. Aircraft and route data can be delayed, missing or inaccurate.</div>`;
     this._dialog.showModal();
     if (!reg) return;
     const photoBox = this._dialogContent.querySelector('.photo');
@@ -225,10 +272,7 @@ class SkyWatchCard extends HTMLElement {
     }
     try {
       const helpers = await window.loadCardHelpers();
-      const el = helpers.createCardElement({
-        type: 'map', entities: [this._c.entity, 'zone.home'],
-        aspect_ratio: '16:9', default_zoom: this._c.map_zoom, auto_fit: true, fit_zones: true, hours_to_show: 0, theme_mode: this._mapTheme()
-      });
+      const el = helpers.createCardElement(this._mapConfig());
       el.hass = this._hass;
       this._mapwrap.innerHTML = '';
       this._mapwrap.appendChild(el);
@@ -245,10 +289,7 @@ class SkyWatchCard extends HTMLElement {
     if (a.latitude === undefined || a.longitude === undefined) return;
     try {
       const helpers = await window.loadCardHelpers();
-      const el = helpers.createCardElement({
-        type: 'map', entities: [this._c.entity, 'zone.home'],
-        aspect_ratio: '16:9', default_zoom: this._c.map_zoom, auto_fit: true, fit_zones: true, hours_to_show: 0, theme_mode: this._mapTheme()
-      });
+      const el = helpers.createCardElement(this._mapConfig());
       el.hass = this._hass;
       this._mapThemeUsed = this._mapTheme();
       this._mapwrap.innerHTML = '';
@@ -260,7 +301,7 @@ class SkyWatchCard extends HTMLElement {
     if (!this._c) return;
     this._hass = h;
     if (this._map) this._map.hass = h;
-    if (this._map && this._open && this._mapTheme() !== this._mapThemeUsed) this._rebuildMap();
+    if (this._map && this._open && (this._mapTheme() !== this._mapThemeUsed || (this._centre(h).me ? this._centre(h).entity : 'zone.home') !== this._mapCentreUsed)) this._rebuildMap();
     const s = h.states[this._c.entity];
     const r = h.states[this._c.route_entity];
     const f = h.states[this._c.filter_entity];
@@ -268,7 +309,10 @@ class SkyWatchCard extends HTMLElement {
     const a = s ? s.attributes : {};
     const ra = r ? r.attributes : {};
     const filt = f ? f.state : null;
-    const key = st + '|' + JSON.stringify(a) + '|' + (r ? r.state : '') + JSON.stringify(ra) + '|' + filt;
+    const fmReady = this._followReady(h);
+    const fmOn = fmReady && h.states[FOLLOW_SWITCH].state === 'on';
+    const fmMe = fmReady && this._centre(h).me;
+    const key = st + '|' + JSON.stringify(a) + '|' + (r ? r.state : '') + JSON.stringify(ra) + '|' + filt + '|' + fmReady + fmOn + fmMe;
     if (key === this._key) return;
     this._key = key;
     const ok = v => v !== null && v !== undefined && v !== '' && v !== 'None' && v !== 'unknown' && v !== 'unavailable';
@@ -320,7 +364,12 @@ class SkyWatchCard extends HTMLElement {
     const l3 = live
       ? `<div class="row l3">${esc(num(a.altitude_ft))} ft<span class="sep">·</span>${esc(num(a.speed_kt))} kt<span class="sep">·</span>${esc(dash(a.distance_mi))} mi</div>`
       : `<div class="row l3" style="opacity:.45">— ft<span class="sep">·</span>— kt<span class="sep">·</span>— mi</div>`;
-    const top = `<div class="topbar"><span class="topactions"><span class="count"></span></span></div>`;
+    // HOME / ME button: hidden unless Follow Me is set up. ME (amber) = searching around the
+    // chosen person. "ME · NO GPS" = switched on but no position yet, so still searching home.
+    const fmLbl = !fmOn ? '◎ HOME' : (fmMe ? '◉ ME' : '◉ ME · NO GPS');
+    const fmTip = !fmOn ? 'Searching around home. Tap to search around you.' : (fmMe ? 'Searching around you. Tap to search around home.' : 'No position for you yet, so searching around home. Tap to switch back to home.');
+    const fmBtn = fmReady ? `<button class="fmbtn${fmOn ? (fmMe ? ' on' : ' wait') : ''}" type="button" aria-pressed="${fmOn ? 'true' : 'false'}" title="${esc(fmTip)}" aria-label="${esc(fmTip)}">${fmLbl}</button>` : '';
+    const top = `<div class="topbar"><span class="topactions"><span class="count"></span></span>${fmBtn}</div>`;
     const clk = `<div class="row clk"></div>`;
     const foot = `<div class="foot"><span>${esc(this._c.title)}<span class="hint">· v${CARD_VERSION}</span></span><span class="${live ? 'live' : 'idle'}">${live ? 'LIVE' : 'IDLE'}</span></div>`;
     const chips = f ? `<div class="chips">${FILTERS.map(([opt, lbl]) => `<span class="chip${filt === opt ? ' on' : ''}" data-opt="${opt}">${lbl}</span>`).join('')}</div>` : '';

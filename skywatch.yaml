@@ -1,4 +1,4 @@
-# SkyWatch Card package v1.0.5 - https://github.com/0xwilko/skywatch-card
+# SkyWatch Card package v1.1.0 - https://github.com/0xwilko/skywatch-card
 input_select:
   nearest_plane_filter:
     name: Nearest Plane Filter
@@ -10,9 +10,31 @@ input_select:
       - Helicopters
       - Military
 
+# Follow Me (optional, OFF by default). While this switch is off, SkyWatch searches
+# around your Home Assistant home location exactly as before. Turn it on with the
+# HOME / ME button on the card (card option follow_entity) to search around a person's
+# phone instead. Their position is rounded to 0.1 degrees before it is sent to adsb.fi.
+input_boolean:
+  skywatch_follow_me:
+    name: SkyWatch Follow Me
+    icon: mdi:crosshairs-gps
+
+input_text:
+  skywatch_follow_entity:
+    name: SkyWatch Follow Me Person
+    icon: mdi:account-search
+    max: 255
+
 rest:
   - resource_template: >-
+      {%- set c = 'sensor.skywatch_search_centre' -%}
+      {%- set la = state_attr(c, 'search_latitude') -%}
+      {%- set lo = state_attr(c, 'search_longitude') -%}
+      {%- if is_state(c, 'me') and la is number and lo is number -%}
+      https://opendata.adsb.fi/api/v3/lat/{{ la }}/lon/{{ lo }}/dist/25
+      {%- else -%}
       https://opendata.adsb.fi/api/v3/lat/{{ state_attr('zone.home', 'latitude') }}/lon/{{ state_attr('zone.home', 'longitude') }}/dist/25
+      {%- endif -%}
     method: GET
     scan_interval: 15
     timeout: 8
@@ -82,7 +104,14 @@ rest:
           - ac
 
   - resource_template: >-
+      {%- set c = 'sensor.skywatch_search_centre' -%}
+      {%- set la = state_attr(c, 'search_latitude') -%}
+      {%- set lo = state_attr(c, 'search_longitude') -%}
+      {%- if is_state(c, 'me') and la is number and lo is number -%}
+      https://opendata.adsb.fi/api/v3/lat/{{ la }}/lon/{{ lo }}/dist/250
+      {%- else -%}
       https://opendata.adsb.fi/api/v3/lat/{{ state_attr('zone.home', 'latitude') }}/lon/{{ state_attr('zone.home', 'longitude') }}/dist/250
+      {%- endif -%}
     method: GET
     scan_interval: 86400
     timeout: 20
@@ -94,9 +123,48 @@ rest:
           - ac
 
 template:
+  # Where SkyWatch searches from: "home" (the default) or "me" (Follow Me is on and the
+  # chosen person has a position). Only the rounded position sent to adsb.fi is kept here,
+  # never the exact one.
+  - sensor:
+      - name: "SkyWatch Search Centre"
+        unique_id: skywatch_search_centre
+        icon: mdi:crosshairs-gps
+        state: >-
+          {%- set fe = states('input_text.skywatch_follow_entity') | trim -%}
+          {%- set ok = '.' in fe and fe not in ['unknown', 'unavailable'] -%}
+          {%- set la = state_attr(fe, 'latitude') if ok else none -%}
+          {%- set lo = state_attr(fe, 'longitude') if ok else none -%}
+          {{ 'me' if is_state('input_boolean.skywatch_follow_me', 'on')
+                     and la is number and lo is number
+             else 'home' }}
+        attributes:
+          follow_entity: >-
+            {%- set fe = states('input_text.skywatch_follow_entity') | trim -%}
+            {{ fe if '.' in fe and fe not in ['unknown', 'unavailable'] else none }}
+          search_latitude: >-
+            {%- set fe = states('input_text.skywatch_follow_entity') | trim -%}
+            {%- set ok = '.' in fe and fe not in ['unknown', 'unavailable'] -%}
+            {%- set la = state_attr(fe, 'latitude') if ok else none -%}
+            {%- set lo = state_attr(fe, 'longitude') if ok else none -%}
+            {{ (la | round(1)) if is_state('input_boolean.skywatch_follow_me', 'on')
+                                  and la is number and lo is number
+               else none }}
+          search_longitude: >-
+            {%- set fe = states('input_text.skywatch_follow_entity') | trim -%}
+            {%- set ok = '.' in fe and fe not in ['unknown', 'unavailable'] -%}
+            {%- set la = state_attr(fe, 'latitude') if ok else none -%}
+            {%- set lo = state_attr(fe, 'longitude') if ok else none -%}
+            {{ (lo | round(1)) if is_state('input_boolean.skywatch_follow_me', 'on')
+                                  and la is number and lo is number
+               else none }}
+
   - trigger:
       - trigger: state
         entity_id: sensor.nearest_plane_raw
+
+      - trigger: state
+        entity_id: sensor.skywatch_search_centre
 
       - trigger: state
         entity_id: sun.sun
@@ -131,6 +199,13 @@ template:
         {% set ac_list = state_attr(src, 'ac') | default([], true) %}
         {% set ns = namespace(best=none, dist=999999, cls='') %}
 
+        {# Follow Me: measure from the person's real position (it stays inside Home Assistant). #}
+        {% set fe = state_attr('sensor.skywatch_search_centre', 'follow_entity') %}
+        {% set mlat = state_attr(fe, 'latitude') if fe else none %}
+        {% set mlon = state_attr(fe, 'longitude') if fe else none %}
+        {% set me = is_state('sensor.skywatch_search_centre', 'me')
+                    and mlat is number and mlon is number %}
+
         {% for a in ac_list if a.lat is defined and a.lon is defined %}
           {% set cat = a.category | default('') %}
           {% set flags = (a.dbFlags | default(0)) | int %}
@@ -153,7 +228,7 @@ template:
           %}
 
           {% if want is none or cls == want %}
-            {% set d = distance(a.lat, a.lon) %}
+            {% set d = distance(mlat, mlon, a.lat, a.lon) if me else distance(a.lat, a.lon) %}
 
             {% if d is not none and d < ns.dist and (mode != 'Military' or d < 1200) %}
               {% set ns.dist = d %}
@@ -193,7 +268,8 @@ template:
             'lat': b.lat | default(none),
             'lon': b.lon | default(none),
             'track': (b_trk | round(0) | int) if b_trk is number else 0,
-            'cls': ns.cls
+            'cls': ns.cls,
+            'from': 'me' if me else 'home'
           }
         }}
 
@@ -258,6 +334,8 @@ template:
             {{ nearest.lat }}
           longitude: >-
             {{ nearest.lon }}
+          measured_from: >-
+            {{ nearest.from }}
 
   - trigger:
       - trigger: state
@@ -328,6 +406,33 @@ automation:
       - action: homeassistant.update_entity
         target:
           entity_id: sensor.nearest_plane_route_raw
+
+  - alias: "SkyWatch - Refresh When Search Centre Changes"
+    id: skywatch_refresh_when_search_centre_changes
+    description: >-
+      Follow Me: fetches aircraft straight away when the switch is turned on or off,
+      or when the followed person moves into a new 0.1 degree square.
+    mode: single
+    max_exceeded: silent
+
+    triggers:
+      - trigger: state
+        entity_id: sensor.skywatch_search_centre
+
+    conditions:
+      - condition: template
+        value_template: >-
+          {{
+            trigger.from_state is not none
+            and trigger.to_state is not none
+            and trigger.from_state.state in ['home', 'me']
+            and trigger.to_state.state in ['home', 'me']
+          }}
+
+    actions:
+      - action: homeassistant.update_entity
+        target:
+          entity_id: sensor.nearest_plane_raw
 
   - alias: "Nearest Plane - Wide scan while helicopters selected"
     mode: single
